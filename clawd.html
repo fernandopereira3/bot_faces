@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clawd</title>
+<style>
+  :root { color-scheme: light dark; --bg: light-dark(#f5f1ea, #1f1e1d); --box: light-dark(#fff, #2b2a28); --ink: light-dark(#3b3733, #e8e2d9); --line: light-dark(#d9d2c7, #45423e); }
+  body { margin: 0; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--ink); font: 15px/1.4 ui-monospace, monospace; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  main { position: fixed; left: 50%; bottom: 9vh; translate: -50%; box-sizing: border-box; width: min(740px, 94vw); padding: 14px; text-align: center; background: var(--box); border: 1px solid var(--line); border-radius: 12px; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+  button:hover { border-color: #d97757; }
+  button:focus-visible { outline: 2px solid #d97757; outline-offset: 2px; }
+  p { margin: 12px 0 0; font-size: 13px; opacity: .75; }
+</style>
+</head>
+<body>
+<canvas id="tela" role="img" aria-label="Clawd, o mascote laranja em pixel art do Claude"></canvas>
+<main id="caixa">
+  <nav aria-label="Animações">
+    <button data-anim="work">Trabalhar</button>
+    <button data-anim="sleep">Dormir</button>
+    <button data-anim="dance">Dançar</button>
+    <button data-fly="hop">Pular</button>
+    <button data-fly="chute">Paraquedas</button>
+    <button data-fly="jet">Jetpack</button>
+    <button data-fly="wing">Wingsuit</button>
+  </nav>
+  <p id="dica">Clique nele, ou arraste e solte de qualquer lugar.</p>
+</main>
+<script>
+'use strict';
+// Unidade de tudo: 1 célula do pixel art. Origem do boneco: centro dos pés; y negativo = para cima.
+const FPS = 12;
+const C = { body: '#d97757', shade: '#b9634a', eye: '#20110a', thing: '#8b8b8b', dark: '#5f5e5a', red: '#c6613f', cream: '#ebdbbc', fire: '#f2b84b', ember: '#e8743b' };
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+/* ---------- Poses e sequências: [pose, duração em quadros] ----------
+   sq: agacha  lean: inclina  turn: vira (+ esquerda, - direita)  up: tira do chão  x: desloca
+   aL/aR: altura dos braços  lx/rx: braços para dentro  legs/feet: comprimento e abertura das pernas */
+const LAPTOP = [[-17, -1, 6, 1], [-18, -2, 2, 1], [-19, -3, 2, 1], [-20, -4, 2, 1], [-21, -5, 2, 1], [-21, -6, 1, 1]];
+const mirror = p => ({ ...p, x: -(p.x || 0), lean: -(p.lean || 0), turn: -(p.turn || 0), aL: p.aR, aR: p.aL, lx: p.rx, rx: p.lx,
+  legs: p.legs && [...p.legs].reverse(), feet: p.feet && p.feet.map(v => -v).reverse() });
+const repeat = (n, steps) => Array.from({ length: n }, () => steps).flat();
+
+const wink = { sq: 1, aL: 3, aR: -2, lx: 1, eye: 'wink' }, wink2 = { ...wink, aL: 4 };
+const typing = k => ({ sq: 1, x: -2, turn: 4, type: k, feet: [1, 1, 1, 1], prop: LAPTOP });
+const run = (a, b) => [[{ x: 1, turn: -2, aL: 1, aR: -1, feet: a }, 2], [{ x: 1, sq: 1, turn: -2, aL: 0, aR: 0, feet: b }, 2]];
+const wave = [[{ lean: 1, aL: 3, aR: -3, feet: [-1, -1, 1, 1] }, 1],
+  ...repeat(3, [[{ sq: 1, lean: 2, aL: 4, aR: -8, lx: 1, rx: 2, feet: [-1, -1, 1, 1] }, 2], [{ sq: 1, lean: 3, aL: 5, aR: -8, lx: 1, rx: 1, feet: [-1, -1, 1, 1] }, 2]])];
+const running = repeat(3, run([-3, -2, 0, 1], [-1, -2, 1, 2]));
+const flip = steps => steps.map(([p, n]) => [mirror(p), n]);
+const nap = (sq, z, n) => [{ sq, eye: 'sleep', slump: 1, z }, n];
+
+const SEQ = {
+  idle: { loop: 0, steps: [[{}, 38], [{ eye: 'shut' }, 1], [{}, 52], [{ eye: 'shut' }, 1], [{}, 2], [{ eye: 'shut' }, 1]] },
+  work: { steps: [[{}, 4], [wink, 1], [wink2, 1], [wink, 1], [wink2, 2],
+    [{ aL: -2, prop: [[-13, -19, 2, 1], [-15, -18, 4, 1], [-17, -17, 5, 1], [-17, -16, 3, 1]] }, 1],
+    [{ aL: -5, aR: 1, prop: [[-15, -23, 1, 5], [-15, -18, 6, 1]] }, 2],
+    [{ aL: 3, aR: 1, prop: [[-20, -13, 3, 1], [-21, -12, 5, 2], [-20, -10, 5, 1], [-18, -9, 7, 2]] }, 1],
+    [{ aL: 5, aR: 1, prop: LAPTOP }, 2],
+    [{ aL: 0, aR: -1, prop: LAPTOP }, 1],
+    [{ up: 4, turn: 2, aL: -7, aR: -7, prop: LAPTOP }, 2],
+    ...repeat(9, [[typing(0), 1], [typing(1), 1], [typing(2), 1]]),
+    [typing(3), 5],
+    ...repeat(4, [[typing(0), 1], [typing(1), 1]]),
+    [{ turn: 2, aL: 4, aR: 1, prop: [[-13, -11, 3, 1], [-15, -10, 4, 1], [-16, -9, 4, 2], [-16, -7, 6, 1]] }, 2],
+    [{ sq: 1, aL: 3, aR: -2, lx: 1 }, 3], [wink, 2], [{ sq: 1, eye: 'happy' }, 6], [{}, 2]] },
+  sleep: { loop: 4, steps: [[{}, 4], [{ eye: 'half' }, 3], [{ sq: 1, eye: 'half', slump: 1 }, 3], nap(2, 0, 4),
+    nap(2, 1, 5), nap(2, 2, 5), nap(1, 3, 6), nap(1, 1, 3), nap(2, 1, 3), nap(2, 2, 5), nap(2, 3, 3), nap(1, 3, 5), nap(1, 0, 3)] },
+  dance: { steps: [[{ lean: 1, eye: 'wide' }, 2], ...running, [{}, 2], ...flip(running), [{}, 2], ...wave, [{}, 2], ...flip(wave),
+    [{ lean: 1, legs: [4, 4, 3, 3], up: 1 }, 1], [{ lean: -1, legs: [3, 3, 4, 4], up: 1 }, 1], [{ eye: 'happy' }, 7]] },
+};
+
+/* ---------- Desenho ---------- */
+const tela = document.getElementById('tela'), ctx = tela.getContext('2d');
+const box = (c, x, y, w, h) => { ctx.fillStyle = c; ctx.fillRect(x, y, w, h); };
+
+function eyes(kind, x, y, put) {
+  for (const [ex, right] of [[x - 6, false], [x + 4, true]]) {
+    const k = kind === 'wink' ? (right ? 'shut' : 'open') : kind;
+    if (k === 'wide') put(C.eye, ex, y - 1, 2, 3);
+    else if (k === 'shut') put(C.eye, ex, y + 1, 2, 1);
+    else if (k === 'half') put(C.eye, ex, y + 1, 2, 1);
+    else if (k === 'sleep') { put(C.eye, ex, y + 2, 1, 1); put(C.eye, ex + 2, y + 2, 1, 1); put(C.eye, ex, y + 3, 3, 1); }
+    else if (k === 'happy') { put(C.eye, ex - 1, y + 1, 1, 1); put(C.eye, ex, y, 2, 1); put(C.eye, ex + 2, y + 1, 1, 1); }
+    else put(C.eye, ex, y, 2, 2);
+  }
+}
+
+function drawPose(p) {
+  const { sq = 0, lean = 0, turn = 0, up = 0, aL = 0, aR = 0, lx = 0, rx = 0, legs = [4, 4, 4, 4], feet = [0, 0, 0, 0], look = 0 } = p;
+  for (const r of p.prop || []) box(C.thing, ...r);
+  ctx.save();
+  ctx.translate(p.x || 0, -up);
+  // Inclina linha por linha: a base fica parada e o topo anda, sem sair da grade. Com pivô, a peça anda inteira.
+  const put = (c, x, y, w, h, pivot) => { for (let i = 0; i < h; i++) box(c, x + Math.round(lean * clamp((-(pivot ?? y + i) - 4) / 12, 0, 1)), y + i, w, 1); };
+  const top = sq - 16, side = Math.abs(turn);
+  if (p.back) p.back(put);
+  if (p.type !== undefined) put(C.shade, -12, top + [8, 6, 7, 7][p.type], 4, 4);
+
+  put(C.body, -8, top + (p.slump || 0), 16, 12 - (p.slump || 0));
+  if (p.slump) put(C.body, -1, top, 9, 1);
+  if (side) put(C.shade, turn > 0 ? 8 - side : -8, top, side, 12);
+
+  [-8, -4, 2, 6].forEach((x, i) => {
+    const far = (turn > 0 && i === 3) || (turn < 0 && i === 0), n = Math.max(1, legs[i] - sq);
+    for (let j = 0; j < n; j++) box(far ? C.shade : C.body, x + Math.round(feet[i] * (j + 1) / n), sq - 4 + j, 2, 1);
+  });
+
+  if (p.type !== undefined) put(C.body, -11, top + [6, 8, 7, 7][p.type], 5, 4);
+  else {
+    // Braço erguido fica mais comprido para continuar encostado no corpo.
+    put(turn < 0 ? C.shade : C.body, -12 + lx, top + 4 + aL, 4, aL < -5 ? 6 : 4, top + 6 + aL);
+    put(turn > 0 ? C.shade : C.body, 8 - rx, top + 4 + aR, 4, aR < -5 ? 6 : 4, top + 6 + aR);
+  }
+  eyes(p.eye, look - turn / 2, top + 2, (...a) => put(...a, top + 2));
+  if (p.front) p.front(put);
+  ctx.restore();
+  for (let i = 0; i < (p.z || 0); i++) {
+    const x = -2 + i * 7, y = -23 - i;
+    for (const [dx, dy, w] of [[0, 0, 4], [2, 1, 2], [1, 2, 2], [0, 3, 2], [0, 4, 4]]) box(C.thing, x + dx, y + dy, w, 1);
+  }
+}
+
+function canopy(cx, bottom, half, height) {
+  for (let i = 0; i < height; i++) {
+    const w = Math.round(half * Math.sqrt(1 - ((height - 1 - i) / height) ** 2)), y = bottom - height + i;
+    for (let s = 0; s < 5; s++) {
+      const a = Math.round(s * 2 * w / 5), b = Math.round((s + 1) * 2 * w / 5);
+      box(s % 2 ? C.cream : C.red, cx - w + a, y, b - a, 1);
+    }
+  }
+}
+
+function parachute(cx, open) {
+  const half = Math.max(4, Math.round(18 * open));
+  for (const [from, to] of [[-half + 1, -11], [-half * .35, -8], [half * .35, 7], [half - 2, 10]])
+    for (let i = 0; i <= 12; i++) box(C.thing, Math.round(cx + from + (to - cx - from) * i / 12), -31 + i, 1, 1);
+  canopy(cx, -31, half, Math.round(6 + 6 * open));
+}
+
+const jetpack = (power, flick) => put => {
+  for (const x of [-13, 9]) {
+    put(C.red, x, -18, 4, 1); put(C.thing, x, -17, 4, 11); put(C.dark, x < 0 ? x : x + 3, -17, 1, 11); put(C.dark, x + 1, -6, 2, 1);
+    if (!power) continue;
+    const n = Math.round(power * 7) + flick;
+    put(C.fire, x + 1, -5, 2, n); put(C.ember, x + 3 * flick, -5, 1, Math.ceil(n / 2)); put(C.ember, x + 2 - flick, n - 5, 1, 2);
+  }
+};
+
+const wings = (span, tilt, flutter) => () => {
+  for (let i = 0; i < span; i++) {
+    const y = -15 - Math.round(i / 5), h = Math.round(12 - i * .4) - (i % 4 === flutter ? 1 : 0), tip = i === span - 1;
+    for (const s of [-1, 1]) {
+      const x = s < 0 ? -9 - i : 8 + i, dy = Math.round(s * tilt * i / 15);
+      box(tip || i % 5 > 2 ? C.red : C.cream, x, y + dy, 1, h);
+      box(C.body, x, y + dy, 1, 2);
+    }
+  }
+};
+const goggles = y => put => {
+  put(C.dark, -8, y + 1, 16, 1);
+  for (const x of [-7, 3]) { put(C.dark, x, y, 4, 4); put(C.cream, x + 1, y + 1, 2, 2); put(C.eye, x + 2, y + 1, 1, 2); }
+};
+
+function drawFlight(f) {
+  const t = Math.floor(f.t * FPS), n = Math.floor(f.pt * FPS), lean = Math.round(f.lean), look = clamp(Math.round(f.vx / 45), -1, 1);
+  const kick = t % 2 ? [3, 5, 3, 5] : [5, 3, 5, 3], up = f.gear === 'wing' ? { front: goggles(-14) } : {};
+  if (f.phase === 'land') {
+    if (f.gear === 'chute' && n < 7) canopy(-5 * Math.max(0, n - 2), [-24, -19, -15, -11, -7, -3, 0][n], 17, [10, 9, 8, 7, 6, 4, 3][n]);
+    if (n < 2) return drawPose({ sq: 3 - n, eye: 'shut', aL: 1, aR: 1, feet: [-1, 0, 0, 1], back: f.gear === 'jet' ? jetpack(0, 0) : undefined });
+    if (n < 9) return drawPose({ up: [2, 3, 2][n - 2] || 0, aL: -8, aR: -8, eye: 'happy' });
+    return drawPose({});
+  }
+  if (f.phase === 'carry') return drawPose({ lean, look, legs: kick, aL: t % 2 ? -7 : 0, aR: t % 2 ? -7 : 0, eye: 'wide' });
+  if (f.phase === 'launch') return drawPose({ legs: [3, 4, 4, 3], aL: -8, aR: -8, eye: 'happy' });
+  if (f.gear === 'jet') return drawPose({ lean, look, legs: [3, 3, 3, 3], back: jetpack(f.power, t % 2) });
+  if (f.gear === 'chute' && f.open) {
+    parachute(-lean, [.25, .55, 1.08][Math.floor((f.t - f.open) * FPS)] || 1);
+    return drawPose({ lean, legs: t % 8 < 4 ? [4, 3, 4, 3] : [3, 4, 3, 4], aL: -8, aR: -8, eye: 'happy' });
+  }
+  if (f.gear === 'wing') return drawPose({ ...up, lean, legs: [3, 3, 3, 3], feet: [-2, -1, 1, 2], aL: -3, aR: -3, back: wings(Math.min(15, 5 + 5 * n), clamp(f.vx / 20, -3, 3), t % 2) });
+  drawPose({ lean, look, legs: [3, 4, 4, 3], aL: t % 2 ? -8 : -6, aR: t % 2 ? -8 : -6, eye: f.gear === 'hop' ? 'open' : 'wide' });
+}
+
+/* ---------- Voo: só números, sem tela (o autoteste usa isto) ---------- */
+const newFlight = at => ({ x: at.x, y: at.y, vx: 0, vy: 0, t: 0, pt: 0, lean: 0, leanV: 0, power: 0, open: 0, phase: 'carry', gear: '', puffs: [] });
+const phase = (f, name) => { f.phase = name; f.pt = 0; };
+
+function release(f, w, gear) {
+  const dx = Math.abs(w.x - f.x), dy = w.y - f.y;
+  f.gear = gear || (dy < 12 && dx < 30 ? 'hop' : Math.abs(f.vx) > 110 ? 'wing' : dx > 2.5 * dy ? 'jet' : 'chute');
+  const dist = Math.hypot(dx, dy);
+  f.from = { x: f.x, y: f.y };
+  f.time = f.gear === 'wing' ? clamp(dist / 45, 1.3, 3) : clamp(.45 + dist / 60, .5, .8);
+  f.out = { x: clamp(f.vx * f.time / 2, -w.w * .6, w.w * .6), y: clamp(f.vy * f.time / 2, -20, dy) };
+  phase(f, 'air');
+}
+
+function land(f, w) {
+  f.missed = Math.abs(f.x - w.x);
+  Object.assign(f, { x: w.x, y: w.y, vx: 0, vy: 0, lean: 0 });
+  phase(f, 'land');
+  for (const s of [-1, 1]) for (const n of [1, 2]) f.puffs.push({ x: w.x + s * 9, y: w.y - 1, vx: s * 25 * n, vy: -6 * n, age: 0, life: .3 + .1 * n });
+}
+
+function step(f, w, dt) {
+  f.t += dt; f.pt += dt;
+  const k = Math.min(1, f.pt / (f.time || 1)), old = { x: f.x, y: f.y };
+  if (f.phase === 'launch') {
+    f.y -= 170 * dt;
+    if (f.y < -4) {
+      const s = Math.random() < .5 ? -1 : 1, edge = s < 0 ? -14 : w.w + 14;
+      Object.assign(f, { chute: { x: w.x + s * w.w * .25, y: -4 }, jet: { x: edge, y: w.y * .45 }, wing: { x: edge, y: w.y * .2, vx: -s * 120 } }[f.gear]);
+      release(f, w, f.gear);
+    }
+  } else if (f.phase === 'air' && f.gear === 'chute') {
+    const left = Math.max(0, w.y - f.y);
+    if (!f.open) {
+      f.vy += 220 * dt; f.vx *= Math.exp(-2.5 * dt);
+      f.x += f.vx * dt; f.y += f.vy * dt;
+      if ((f.pt > .25 && f.vy > 25) || left < 20) { f.open = f.t; f.from = { x: f.x, left: Math.max(.1, w.y - f.y), out: f.vx * .5 }; }
+    } else {
+      f.vy += (20 - f.vy) * (1 - Math.exp(-4 * dt)); f.y += f.vy * dt;
+      // O x depende só da altura que falta: chega em casa junto com os pés no chão.
+      const u = clamp((w.y - f.y) / f.from.left, 0, 1);
+      f.x = w.x + (f.from.x - w.x) * u * u * (3 - 2 * u) + f.from.out * (1 - u) * u * u * 4;
+      f.vx = (f.x - old.x) / dt;
+    }
+    if (f.y >= w.y) land(f, w);
+  } else if (f.phase === 'air' && f.gear === 'jet') {
+    // Mola amortecida: primeiro paira acima do pouso, depois desce.
+    const [kp, kd] = f.down ? [44, 11] : [20, 7.2], ty = f.down ? w.y + 2 : w.y - 9;
+    let ax = kp * (w.x - f.x) - kd * f.vx, ay = kp * (ty - f.y) - kd * f.vy;
+    const a = Math.min(1, 420 / Math.max(1, Math.hypot(ax, ay)));
+    f.vx += ax * a * dt; f.vy += ay * a * dt;
+    const far = Math.hypot(w.x - f.x, ty - f.y), v = Math.min(1, (8 + 7 * Math.sqrt(far)) / Math.max(1, Math.hypot(f.vx, f.vy)));
+    f.vx *= v; f.vy *= v; f.x += f.vx * dt; f.y += f.vy * dt;
+    f.power = f.down ? .35 : clamp(.5 + Math.hypot(f.vx, f.vy) / 120, .5, 1);
+    if (f.down && f.y >= w.y) { f.down = false; land(f, w); }
+    else if (!f.down && far < 2 && Math.hypot(f.vx, f.vy) < 20) f.down = true;
+    if (f.phase === 'air' && f.t - (f.smoke || 0) > .03) {
+      f.smoke = f.t;
+      for (const s of [-1, 1]) f.puffs.push({ x: f.x + s * 11, y: f.y + 3, vx: s * 5, vy: 35, age: 0, life: .3 });
+    }
+  } else if (f.phase === 'air') {
+    if (f.gear === 'hop') { f.x = f.from.x + (w.x - f.from.x) * k; f.y = f.from.y + (w.y - f.from.y) * k * k - 60 * k * (1 - k); }
+    else {
+      // Curva de Hermite: sai com a velocidade do arremesso e chega planando.
+      const dir = Math.sign(w.x - f.from.x) || 1, a = 2 * k ** 3 - 3 * k * k + 1, b = k ** 3 - 2 * k * k + k, c = 1 - a, d = k ** 3 - k * k;
+      f.x = a * f.from.x + b * f.out.x + c * w.x + d * dir * 25 * f.time;
+      f.y = Math.min(w.y, a * f.from.y + b * f.out.y + c * w.y + d * .6 * (w.y - f.from.y));
+    }
+    f.vx = (f.x - old.x) / dt; f.vy = (f.y - old.y) / dt;
+    if (k === 1) land(f, w);
+  }
+  if (f.phase !== 'land') {
+    const goal = clamp(-f.vx * .05, -4, 4) + (f.open ? Math.sin(f.t * 3.4) * 2 : 0);
+    f.leanV += ((goal - f.lean) * 130 - f.leanV * 9) * dt; f.lean += f.leanV * dt;
+  }
+  for (const p of f.puffs) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.exp(-6 * dt); p.vy *= Math.exp(-6 * dt); }
+  f.puffs = f.puffs.filter(p => p.age < p.life);
+}
+
+/* ---------- Cena ---------- */
+const calm = matchMedia('(prefers-reduced-motion: reduce)'), caixa = document.getElementById('caixa');
+let k = 8, S = 8, world = { x: 0, y: 0, w: 0 }, flight = null, drag = null, anim, last = 0, acc = 0, lastTouch = 0, dirty = true;
+
+function play(name) { flight = drag = null; anim = { name, i: 0, left: SEQ[name].steps[0][1] }; acc = 0; dirty = true; }
+function fly(gear) {
+  drag = null;
+  flight = newFlight(world); flight.gear = gear;
+  if (gear === 'hop') release(flight, world, 'hop'); else phase(flight, 'launch');
+}
+function resize() {
+  const dpr = devicePixelRatio || 1;
+  k = Math.max(1, Math.round(clamp(Math.min(innerWidth / 60, innerHeight / 80), 3, 8) * dpr)); // inteiro: sem frestas entre pixels
+  S = k / dpr;
+  tela.width = Math.round(innerWidth * dpr); tela.height = Math.round(innerHeight * dpr);
+  world = { x: innerWidth / 2 / S, y: caixa.getBoundingClientRect().top / S, w: innerWidth / S };
+  if (flight?.phase === 'land') Object.assign(flight, { x: world.x, y: world.y });
+  render(); // mudar o tamanho apaga o canvas
+}
+function tick() {
+  if (calm.matches && anim.name === 'idle') return;
+  if (--anim.left > 0) return;
+  const { steps, loop } = SEQ[anim.name];
+  if (++anim.i >= steps.length) { if (loop === undefined) return play('idle'); anim.i = loop; }
+  anim.left = steps[anim.i][1]; dirty = true;
+}
+function render() {
+  const at = flight || world;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, tela.width, tela.height);
+  for (const p of flight?.puffs || []) {
+    const s = 3 - Math.floor(p.age / p.life * 3);
+    ctx.setTransform(k, 0, 0, k, Math.round(p.x * k), Math.round(p.y * k)); box(C.thing, -s / 2, -s / 2, s, s);
+  }
+  ctx.setTransform(k, 0, 0, k, Math.round(at.x * k), Math.round(at.y * k));
+  if (flight) drawFlight(flight); else drawPose(SEQ[anim.name].steps[anim.i][0]);
+}
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (flight) {
+    for (let i = 0; i < 4 && dt > 0; i++) step(flight, world, dt / 4);
+    if (flight.phase === 'land' && flight.pt > 1) play('idle');
+    dirty = true;
+  } else {
+    for (acc += dt; acc >= 1 / FPS; acc -= 1 / FPS) tick();
+    if (anim.name === 'idle' && !calm.matches && now - lastTouch > 60000) play('sleep');
+  }
+  if (dirty) { dirty = false; render(); }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- Interação ---------- */
+const hit = e => { const at = flight || world, x = e.clientX / S - at.x, y = e.clientY / S - at.y; return Math.abs(x) < 13 && y > -21 && y < 2; };
+const wake = () => { lastTouch = performance.now(); if (!flight && anim.name === 'sleep') play('dance'); };
+addEventListener('pointerdown', wake, true);
+addEventListener('keydown', wake, true);
+addEventListener('resize', resize);
+
+tela.addEventListener('pointerdown', e => {
+  if (e.button || drag || !hit(e)) return;
+  const at = flight || world;
+  drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, dx: at.x - e.clientX / S, dy: at.y - e.clientY / S, trail: [], moved: false };
+  tela.setPointerCapture(e.pointerId);
+});
+tela.addEventListener('pointermove', e => {
+  if (!drag) { tela.style.cursor = hit(e) ? 'grab' : ''; return; }
+  if (e.pointerId !== drag.id) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+  if (!drag.moved) { drag.moved = true; flight = newFlight(flight || world); tela.style.cursor = 'grabbing'; }
+  drag.trail = [...drag.trail.filter(p => e.timeStamp - p.t < 90), { x: e.clientX / S, y: e.clientY / S, t: e.timeStamp }];
+  flight.x = clamp(e.clientX / S + drag.dx, 12, world.w - 12); flight.y = clamp(e.clientY / S + drag.dy, 16, world.y);
+  Object.assign(flight, speed(e.timeStamp));
+});
+function speed(now) {
+  const t = drag.trail.filter(p => now - p.t < 90), a = t[0], b = t.at(-1);
+  if (!a || a === b) return { vx: 0, vy: 0 };
+  const s = Math.max(16, b.t - a.t) / 1000;
+  return { vx: clamp((b.x - a.x) / s, -250, 250), vy: clamp((b.y - a.y) / s, -150, 60) };
+}
+function drop(e) {
+  if (e.pointerId !== drag?.id) return;
+  lastTouch = performance.now();
+  if (drag.moved) { Object.assign(flight, e.type === 'pointerup' ? speed(e.timeStamp) : { vx: 0, vy: 0 }); release(flight, world); }
+  else if (e.type === 'pointerup' && !flight && anim.name !== 'dance') play('work');
+  drag = null; tela.style.cursor = '';
+}
+tela.addEventListener('pointerup', drop);
+tela.addEventListener('pointercancel', drop);
+document.querySelector('nav').addEventListener('click', e => {
+  const { anim: a, fly: g } = e.target.dataset;
+  if (a) play(a); else if (g) fly(g);
+});
+
+/* ---------- Autoteste: abra clawd.html#teste ---------- */
+function selfTest() {
+  const ok = (c, m) => { if (!c) throw Error(m); }, w = { x: 90, y: 90, w: 180 };
+  for (const [n, s] of Object.entries(SEQ)) ok(s.steps.every(([p, d]) => p && d > 0) && (s.loop ?? 0) < s.steps.length, 'sequência ' + n);
+  const seen = new Set();
+  let runs = 0;
+  const until = (f, label) => {
+    for (let i = 0; i < 120 * 15 && f.phase !== 'land'; i++) { step(f, w, 1 / 120); ok(Number.isFinite(f.x + f.y + f.lean), 'NaN ' + label); }
+    ok(f.phase === 'land', 'não pousou: ' + label); ok(f.missed < 4, `pousou a ${f.missed} de casa: ${label}`); runs++;
+  };
+  for (let x = 12; x <= 168; x += 12) for (let y = 16; y <= 90; y += 6) for (const vx of [-250, -60, 0, 60, 250]) for (const vy of [-150, 0, 60]) {
+    const f = Object.assign(newFlight({ x, y }), { vx, vy }); release(f, w); seen.add(f.gear); until(f, [f.gear, x, y, vx, vy].join());
+  }
+  ok(seen.size === 4, 'faltou equipamento: ' + [...seen]);
+  for (const gear of ['chute', 'jet', 'wing']) { const f = newFlight(w); f.gear = gear; phase(f, 'launch'); until(f, 'botão ' + gear); }
+  return `${runs} voos pousaram em casa`;
+}
+
+play('idle'); resize();
+if (location.hash === '#teste') {
+  let r; try { r = 'OK: ' + selfTest(); } catch (e) { r = 'FALHOU: ' + e.message; }
+  document.getElementById('dica').textContent = r;
+}
+if (!calm.matches) setTimeout(() => { if (!flight && !drag && anim.name === 'idle') play('work'); }, 1600);
+requestAnimationFrame(t => { last = lastTouch = t; frame(t); });
+</script>
+</body>
+</html>
