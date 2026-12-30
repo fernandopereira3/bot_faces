@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Descanso de tela: Clawd (mascote do Claude) ou Ferris (mascote do Rust) em pixel art no terminal.
+"""Descanso de tela: Clawd (Claude), Ferris (Rust) ou serpente do Python em pixel art no terminal.
 
 Mesmo molde do eye.py, com o mascote no lugar do rosto:
 - Trabalha no notebook, danca, pula e volta voando de paraquedas, jetpack ou wingsuit.
@@ -29,7 +29,7 @@ ALL_MOODS = ("happy", "neutral", "curious", "sleepy", "angry", "surprised", "str
 # Cores: papel -> (cor em 256 cores, cor no console de 8 cores do Pi)
 # ---------------------------------------------------------------------------
 
-BODY, SHADE, HOT, HOT_SHADE, EYE, THING, DARK, RED, CREAM, FIRE, EMBER, WATER, FLY, HUD, RUST, RUST_SHADE, RUST_HOT = range(17)
+BODY, SHADE, HOT, HOT_SHADE, EYE, THING, DARK, RED, CREAM, FIRE, EMBER, WATER, FLY, HUD, RUST, RUST_SHADE, RUST_HOT, PY_BLUE, PY_BLUE_SHADE, PY_YELLOW, PY_YELLOW_SHADE = range(21)
 COLORS = {
     BODY: (173, curses.COLOR_YELLOW),  # o amarelo sem bold do console do Pi e laranja escuro
     SHADE: (131, curses.COLOR_RED),
@@ -48,7 +48,12 @@ COLORS = {
     RUST: (202, curses.COLOR_RED),
     RUST_SHADE: (130, curses.COLOR_YELLOW),
     RUST_HOT: (196, curses.COLOR_MAGENTA),  # no console de 8 cores o Ferris ja e vermelho
+    PY_BLUE: (67, curses.COLOR_BLUE),  # azul do logo do Python (#3776AB)
+    PY_BLUE_SHADE: (24, curses.COLOR_BLUE),
+    PY_YELLOW: (221, curses.COLOR_YELLOW),  # amarelo do logo do Python (#FFD43B)
+    PY_YELLOW_SHADE: (178, curses.COLOR_YELLOW),
 }
+MASCOTS = ("clawd", "ferris", "python")
 PAIRS = {}
 
 
@@ -86,6 +91,12 @@ SHELL = ((-7, 14), (-8, 16), (-9, 18), (-10, 20), (-9, 18), (-9, 18), (-10, 20),
 SPIKES = (-6, -3, 1, 4)
 CLAW = ("##..#", "##.##", "#####", ".###.")
 
+# Python: serpente inspirada no logo (azul em cima, amarela embaixo, com fresta diagonal)
+PY_HEAD = ((-5, 10), (-7, 14), (-7, 14), (-7, 14), (-7, 14), (-7, 14), (-6, 12))
+PY_UPPER_COIL = ((-8, 10), (-9, 10), (-9, 9), (-8, 7), (-7, 5))
+PY_LOWER_COIL = ((3, 5), (2, 6), (1, 7), (0, 8), (-1, 8))
+PY_BASE = ((-6, 3), (-3, 4), (1, 3), (4, 3))
+
 
 def draw_claw(put, role, x, y, h, flip):
     """Pinca de 5x4; h maior que 4 estica o braco para continuar encostado no casco."""
@@ -96,9 +107,9 @@ def draw_claw(put, role, x, y, h, flip):
                 put(role, x + i, y + j, 1, 1, y + 2)
 
 
-def draw_eye(put, kind, x, y, side, ferris):
+def draw_eye(put, kind, x, y, side, big_eye):
     """side: -1 = olho esquerdo, 1 = direito."""
-    if ferris and kind in ("open", "wide"):  # olho grande com brilho
+    if big_eye and kind in ("open", "wide"):  # olho grande com brilho
         tall = kind == "wide"
         put(EYE, x, y - tall, 2, 3 + tall)
         put(CREAM, x + 1, y - tall, 1, 1)
@@ -126,13 +137,14 @@ def draw_eye(put, kind, x, y, side, ferris):
 def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, legs=(4, 4, 4, 4),
            feet=(0, 0, 0, 0), eye_l="open", eye_r="open", look_l=(0, 0), look_r=(0, 0), typing=None,
            slump=0, z=0, sweat=None, hot=False, prop=(), jet=None, wings=None, chute=None, fallen=None, puff=0,
-           ferris=False):
+           mascot="clawd"):
     """Pose -> {(x, y): papel de cor}.
 
     sq: agacha; lean: inclina; turn: vira (+ esquerda, - direita); up: tira do chao;
     arm_*: altura dos bracos; in_*: bracos para dentro; legs/feet: comprimento e abertura das pernas.
     """
     px = {}
+    ferris, python = mascot == "ferris", mascot == "python"
 
     def box(role, bx, by, bw, bh):
         for j in range(by, by + bh):
@@ -151,6 +163,9 @@ def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, le
 
     if ferris:
         body, shade = (RUST_HOT, HOT_SHADE) if hot else (RUST, RUST_SHADE)
+    elif python:
+        body, shade = (HOT, HOT_SHADE) if hot else (PY_BLUE, PY_BLUE_SHADE)
+        accent, accent_shade = (FIRE, EMBER) if hot else (PY_YELLOW, PY_YELLOW_SHADE)
     else:
         body, shade = (HOT, HOT_SHADE) if hot else (BODY, SHADE)
     top, side = sq - 16, abs(turn)
@@ -186,6 +201,8 @@ def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, le
     if typing is not None:
         if ferris:
             draw_claw(put, shade, -13, top + (7, 5, 6)[typing], 4, False)
+        elif python:
+            put(shade, -12, top + (8, 6, 7)[typing], 4, 3)
         else:
             put(shade, -12, top + (8, 6, 7)[typing], 4, 4)
 
@@ -196,18 +213,47 @@ def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, le
             put(body, bx, j, bw, 1)
             if side:
                 put(shade, bx + bw - side if turn > 0 else bx, j, side, 1)
+    elif python:
+        for j, (bx, bw) in enumerate(PY_HEAD, top):
+            if slump and j == top:
+                continue
+            put(body, bx, j, bw, 1)
+            if side:
+                s = min(side, bw)
+                put(shade, bx + bw - s if turn > 0 else bx, j, s, 1)
+        put(shade, -6, top + 6, 12, 1)
+        for j, (bx, bw) in enumerate(PY_UPPER_COIL, top + 7):
+            put(body, bx, j, bw, 1)
+            if side:
+                s = min(side, bw)
+                put(shade, bx + bw - s if turn > 0 else bx, j, s, 1)
+        for j, (bx, bw) in enumerate(PY_LOWER_COIL, top + 7):
+            put(accent, bx, j, bw, 1)
+            if side:
+                s = min(side, bw)
+                put(accent_shade, bx + bw - s if turn > 0 else bx, j, s, 1)
     else:
         put(body, -8, top + slump, 16, 12 - slump)
         if slump:
             put(body, -1, top, 9, 1)
         if side:
             put(shade, 8 - side if turn > 0 else -8, top, side, 12)
-    for i, lx in enumerate((-8, -4, 2, 6)):
-        n = max(1, legs[i] - sq)
-        far = (turn > 0 and i == 3) or (turn < 0 and i == 0)
-        for j in range(n):
-            splay = (-2, -1, 1, 2)[i] if ferris else 0
-            box(shade if far or ferris else body, x + lx + round((feet[i] + splay) * (j + 1) / n), sq - 4 + j - up, 2, 1)
+    if python:
+        for i, (lx, lw) in enumerate(PY_BASE):
+            n = max(1, legs[i] - sq)
+            far = (turn > 0 and i == 3) or (turn < 0 and i == 0)
+            for j in range(n):
+                shift = round(feet[i] * (j + 1) / n)
+                w_row = lw - 1 if (j == n - 1 and i in (0, 3)) else lw
+                x_row = lx + (1 if (j == n - 1 and i == 0) else 0)
+                box(accent_shade if far or j == n - 1 else accent, x + x_row + shift, sq - 4 + j - up, w_row, 1)
+    else:
+        for i, lx in enumerate((-8, -4, 2, 6)):
+            n = max(1, legs[i] - sq)
+            far = (turn > 0 and i == 3) or (turn < 0 and i == 0)
+            for j in range(n):
+                splay = (-2, -1, 1, 2)[i] if ferris else 0
+                box(shade if far or ferris else body, x + lx + round((feet[i] + splay) * (j + 1) / n), sq - 4 + j - up, 2, 1)
 
     if ferris:
         if typing is not None:
@@ -216,6 +262,23 @@ def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, le
             for dx, arm, far, flip in ((in_l, arm_l, turn < 0, False), (in_r, arm_r, turn > 0, True)):
                 dx, h = (dx + 2, 11) if arm < -5 else (dx, 4)
                 draw_claw(put, shade if far else body, 9 - dx if flip else dx - 14, top + 2 + arm, h, flip)
+    elif python:
+        if typing is not None:
+            put(body, -11, top + (6, 8, 7)[typing], 4, 3)
+            tail_role = accent_shade if turn > 0 else accent
+            put(tail_role, 7, top + 8, 3, 2)
+            put(tail_role, 8, top + 7, 2, 1)
+        else:
+            for role, ax, arm, sign in (
+                (shade if turn < 0 else body, -10 + in_l, arm_l, -1),
+                (accent_shade if turn > 0 else accent, 7 - in_r, arm_r, 1),
+            ):
+                if arm < -5:
+                    put(role, ax + sign, top + 6 + arm, 2, 9, top + 7 + arm)
+                    put(role, ax - (0 if sign < 0 else 1), top + 7, 3, 2, top + 7)
+                else:
+                    put(role, ax, top + 7 + arm, 3, 2, top + 7 + arm)
+                    put(role, ax + (0 if sign < 0 else 1), top + 6 + arm, 2, 1, top + 7 + arm)
     elif typing is not None:
         put(body, -11, top + (6, 8, 7)[typing], 5, 4)
     else:  # braco erguido fica mais comprido para continuar encostado no corpo
@@ -225,13 +288,24 @@ def sprite(sq=0, lean=0, turn=0, up=0, x=0, arm_l=0, arm_r=0, in_l=0, in_r=0, le
     def eye_put(role, bx, by, bw, bh):
         put(role, bx, by, bw, bh, top + 2)
 
-    near = 1 if ferris else 0  # olhos do Ferris: mais juntos e mais baixos
+    near = 1 if (ferris or python) else 0  # olhos de Ferris e Python: mais juntos
+    eye_y = top + (3 if ferris else 2)
     for kind, look, ex, d in ((eye_l, look_l, -6 + near, -1), (eye_r, look_r, 4 - near, 1)):
-        draw_eye(eye_put, kind, ex + look[0] - round(turn / 2), top + 2 + near + look[1], d, ferris)
+        draw_eye(eye_put, kind, ex + look[0] - round(turn / 2), eye_y + look[1], d, ferris or python)
     if ferris:
         mx, corner = -round(turn / 2), 9 if eye_l == "angry" else 7  # cantos para baixo: bravo
         for bx, by, bw in ((mx - 2, corner, 1), (mx - 1, 8, 2), (mx + 1, corner, 1)):
             eye_put(EYE, bx, top + by + slump, bw, 1)
+    elif python:
+        mx = -round(turn / 2)
+        if eye_l == "angry":
+            for bx, by, bw in ((mx - 2, top + 6, 1), (mx - 1, top + 5, 2), (mx + 1, top + 6, 1)):
+                eye_put(EYE, bx, by, bw, 1)
+        elif eye_l not in ("sleep", "shut"):
+            tongue = CREAM if hot else HOT
+            eye_put(tongue, mx - 1, top + 6, 2, 1)
+            eye_put(tongue, mx - 2, top + 7, 1, 1)
+            eye_put(tongue, mx + 1, top + 7, 1, 1)
     if wings:  # oculos de voo
         put(DARK, -8, top + 3, 16, 1)
         for gx in (-7, 3):
@@ -798,7 +872,7 @@ def main(stdscr, args):
     locked_mood = args.mood is not None
     curious_side = 0
     show_hud = args.hud
-    ferris = args.mascot == "ferris"
+    mascot_idx = random.randrange(len(MASCOTS)) if args.mascot == "random" else MASCOTS.index(args.mascot)
 
     next_move = 0.0
     next_blink = now + random.uniform(2.0, 5.0)
@@ -836,7 +910,7 @@ def main(stdscr, args):
             elif key == "h":
                 show_hud = not show_hud
             elif key == "m":
-                ferris = not ferris
+                mascot_idx = (mascot_idx + 1) % len(MASCOTS)
             elif key in ACT_KEYS:
                 want = ACT_KEYS[key]
                 flight = anim = None
@@ -963,7 +1037,7 @@ def main(stdscr, args):
         stdscr.erase()
         for p in puffs:
             draw_sprite(stdscr, p[0], p[1], s, puff=3 - int(p[4] / p[5] * 3))
-        draw_sprite(stdscr, x, y, s, ferris=ferris, **pose)
+        draw_sprite(stdscr, x, y, s, mascot=MASCOTS[mascot_idx], **pose)
         draw_firefly(stdscr, firefly, now)
 
         if show_hud and h >= 2:
@@ -990,13 +1064,13 @@ def main(stdscr, args):
 def self_test():
     """Toda pose desenha algo e todo voo pousa em casa, em telas de varios tamanhos."""
     poses = WORK + DANCE + DOZE + SLEEP + [mood_pose(m, t / 12, t / 12, t % 2) for m in ALL_MOODS for t in range(60)]
-    assert all(len(sprite(ferris=f, **p)) > 150 for p in poses for f in (False, True))
+    assert all(len(sprite(mascot=m, **p)) > 150 for p in poses for m in MASCOTS)
     for w, h in ((40, 30), (80, 48), (60, 33), (300, 40), (45, 120)):
         for gear in FLIGHTS * 10:
             f = Flight(gear, w / 2, h)
             for _ in range(24 * 15):
                 f.update(1 / 24, w, w / 2, h)
-                assert sprite(**f.pose()) and sprite(ferris=True, **f.pose())
+                assert all(sprite(mascot=m, **f.pose()) for m in MASCOTS)
                 if f.done:
                     break
             assert f.done and f.missed < 3, (gear, w, h, f.phase, f.x, f.y)
@@ -1004,9 +1078,9 @@ def self_test():
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Descanso de tela: Clawd ou Ferris em pixel art no terminal.")
-    parser.add_argument("--mascot", choices=("clawd", "ferris"), default="clawd",
-                        help="Personagem: clawd (Claude) ou ferris (Rust).")
+    parser = argparse.ArgumentParser(description="Descanso de tela: Clawd, Ferris ou serpente do Python em pixel art no terminal.")
+    parser.add_argument("--mascot", choices=MASCOTS + ("random",), default="random",
+                        help="Personagem: random (padrao, aleatorio), clawd (Claude), ferris (Rust) ou python (Python).")
     parser.add_argument("--no-sys", action="store_true", help="Desativa leitura de CPU, RAM e temperatura.")
     parser.add_argument("--hud", action="store_true", help="Exibe barra discreta de status no rodape.")
     parser.add_argument("-i", "--interactive", action="store_true",
